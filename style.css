@@ -91,3 +91,32 @@ button { font: inherit; cursor: pointer; }
 .weaklist { padding-left: 24px; }
 .weaklist li { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
 .weaklist .meta { font-size: 12px; color: var(--muted); }
+
+/* 進捗 */
+h3 { margin: 0 0 10px; font-size: 17px; }
+.kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.kpi { background: var(--navy-light); border-radius: 10px; padding: 8px 4px; text-align: center; }
+.kpi b { display: block; font-size: 20px; color: var(--navy); }
+.kpi span { font-size: 12px; color: var(--muted); }
+.daychart { display: flex; gap: 4px; }
+.daycol { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; }
+.daytrack { height: 90px; width: 100%; display: flex; align-items: flex-end; background: var(--bg); border-radius: 3px; }
+.daybar { width: 100%; background: #8aa9c7; border-radius: 3px 3px 0 0; }
+.daybar.today { background: var(--navy); }
+.daynum { font-size: 10px; color: var(--muted); height: 15px; }
+.daylabel { font-size: 10px; color: var(--muted); }
+.bigpct { font-size: 22px; font-weight: 700; color: var(--navy); margin: 0 0 8px; }
+.prow { margin-bottom: 12px; }
+.prowhead { font-size: 13px; margin-bottom: 4px; }
+.pbar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: var(--line); }
+.pseg.m, .dot.m, .boxfill.m { background: var(--ok); }
+.pseg.l, .dot.l { background: #e0a526; }
+.pseg.f, .dot.f { background: var(--line); }
+.legend { display: flex; align-items: center; gap: 4px; margin-bottom: 12px; color: var(--muted); }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-left: 8px; }
+.boxes { display: grid; gap: 6px; }
+.boxrow { display: grid; grid-template-columns: 9em 1fr 2.5em; gap: 8px; align-items: center; font-size: 12px; }
+.boxtrack { height: 10px; background: var(--bg); border-radius: 5px; overflow: hidden; }
+.boxfill { height: 100%; background: #e0a526; }
+.boxfill.ng { background: var(--ng); }
+.boxnum { text-align: right; }
