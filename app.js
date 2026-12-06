@@ -7,7 +7,7 @@ import {
   getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
-  getFirestore, collection, getDocs, doc, setDoc, serverTimestamp
+  getFirestore, collection, getDocs, doc, setDoc, serverTimestamp, increment
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
@@ -31,6 +31,7 @@ const state = {
   items: {},      // grade -> [item]
   progress: {},   // id -> {box, nextDue, wrongCount, correctCount, mastered}
   session: null,
+  daily: {},      // "YYYY-MM-DD" -> {answered, correct}
 };
 
 // ---------- 小さな道具 ----------
@@ -99,6 +100,21 @@ async function saveProgress(id, p) {
   } catch (e) {
     console.error("記録の保存に失敗しました", e);
   }
+}
+
+async function loadDaily() {
+  state.daily = {};
+  const snap = await getDocs(collection(db, "users", state.user.uid, "daily"));
+  snap.forEach((d) => { state.daily[d.id] = d.data(); });
+}
+
+function logDaily(ok) {
+  const key = dateStr();
+  const d = state.daily[key] || {};
+  state.daily[key] = { answered: (d.answered || 0) + 1, correct: (d.correct || 0) + (ok ? 1 : 0) };
+  setDoc(doc(db, "users", state.user.uid, "daily", key), {
+    answered: increment(1), correct: increment(ok ? 1 : 0),
+  }, { merge: true }).catch((e) => console.error("日ごとの記録の保存に失敗しました", e));
 }
 
 // ---------- 集計 ----------
@@ -271,6 +287,7 @@ async function answer(i) {
       s.wrongIds.add(item.id);
     }
     saveProgress(item.id, p);
+    logDaily(ok);
   }
   // 間違えた問題は、この回の最後にもう一度だけ出す
   if (!ok && !s.requeued.has(item.id)) {
@@ -332,6 +349,118 @@ function renderWeak() {
   show("weak");
 }
 
+// ---------- 進捗 ----------
+function countFor(items) {
+  let mastered = 0, learning = 0, fresh = 0, correct = 0, wrong = 0;
+  const boxes = [0, 0, 0, 0, 0, 0];
+  for (const it of items) {
+    const p = state.progress[it.id];
+    if (!p) { fresh++; continue; }
+    correct += p.correctCount || 0;
+    wrong += p.wrongCount || 0;
+    if (p.mastered) { mastered++; continue; }
+    learning++;
+    boxes[Math.min(p.box || 0, MAX_BOX)]++;
+  }
+  return { total: items.length, mastered, learning, fresh, correct, wrong, boxes };
+}
+function pct(a, b) { return b ? Math.round((a / b) * 100) : 0; }
+function stackBar(segs) {
+  const total = segs.reduce((a, s) => a + s.n, 0) || 1;
+  const b = el("div", { class: "pbar" });
+  for (const s of segs) {
+    if (!s.n) continue;
+    const d = el("div", { class: "pseg " + s.cls, title: `${s.label} ${s.n}` });
+    d.style.width = `${(s.n / total) * 100}%`;
+    b.append(d);
+  }
+  return b;
+}
+
+function renderProgress() {
+  const root = $("progressBody");
+  root.replaceChildren();
+
+  // 日ごとの学習記録
+  const today = dateStr();
+  const days = [];
+  for (let i = 13; i >= 0; i--) days.push(dateStr(-i));
+  let streak = 0;
+  for (let i = state.daily[today]?.answered ? 0 : 1; state.daily[dateStr(-i)]?.answered; i++) streak++;
+  const totalAnswered = Object.values(state.daily).reduce((a, d) => a + (d.answered || 0), 0);
+
+  const card = el("div", { class: "card" });
+  card.append(el("h3", {}, "学習の記録"));
+  const kpis = el("div", { class: "kpis" });
+  for (const [v, l] of [
+    [`${streak}日`, "連続学習"],
+    [`${state.daily[today]?.answered || 0}問`, "今日"],
+    [`${totalAnswered}問`, "累計"],
+  ]) {
+    const k = el("div", { class: "kpi" });
+    k.append(el("b", {}, v), el("span", {}, l));
+    kpis.append(k);
+  }
+  card.append(kpis);
+  const max = Math.max(1, ...days.map((d) => state.daily[d]?.answered || 0));
+  const chart = el("div", { class: "daychart" });
+  for (const d of days) {
+    const n = state.daily[d]?.answered || 0;
+    const col = el("div", { class: "daycol", title: `${d}：${n}問` });
+    const track = el("div", { class: "daytrack" });
+    const bar = el("div", { class: "daybar" + (d === today ? " today" : "") });
+    bar.style.height = `${(n / max) * 100}%`;
+    track.append(bar);
+    col.append(el("span", { class: "daynum" }, n ? String(n) : ""), track, el("span", { class: "daylabel" }, String(Number(d.slice(8)))));
+    chart.append(col);
+  }
+  card.append(chart);
+  card.append(el("p", { class: "muted small" }, "直近14日に解いた問題数（日付）です。日ごとの記録は、2026年12月6日から残っています。"));
+  root.append(card);
+
+  // 級ごとの進み具合
+  for (const g of Object.keys(GRADES)) {
+    const items = state.items[g] || [];
+    const all = countFor(items);
+    const c = el("div", { class: "card" });
+    c.append(el("h3", {}, GRADES[g].label));
+    c.append(el("p", { class: "bigpct" }, `習得率 ${pct(all.mastered, all.total)}%`));
+    for (const [label, type] of [["単語", "word"], ["問題", "quiz"]]) {
+      const s = countFor(items.filter((i) => i.type === type));
+      const row = el("div", { class: "prow" });
+      row.append(el("div", { class: "prowhead" }, `${label}（全${s.total}）　習得 ${s.mastered} ／ 学習中 ${s.learning} ／ 未学習 ${s.fresh}`));
+      row.append(stackBar([
+        { n: s.mastered, cls: "m", label: "習得済み" },
+        { n: s.learning, cls: "l", label: "学習中" },
+        { n: s.fresh, cls: "f", label: "未学習" },
+      ]));
+      c.append(row);
+    }
+    const tries = all.correct + all.wrong;
+    c.append(el("p", { class: "small" }, tries
+      ? `正答率 ${pct(all.correct, tries)}%（${tries}回中 ${all.correct}回正解）`
+      : "正答率：まだ解いた問題がありません"));
+
+    c.append(el("p", { class: "label" }, "覚えぐあい（何問がどの段階にあるか）"));
+    const labels = ["0：間違えた", "1：1日後に復習", "2：3日後に復習", "3：1週間後に復習", "4：2週間後に復習", "5：1か月後に復習", "習得済み"];
+    const vals = [...all.boxes, all.mastered];
+    const bmax = Math.max(1, ...vals);
+    const bx = el("div", { class: "boxes" });
+    labels.forEach((l, i) => {
+      const r = el("div", { class: "boxrow" });
+      const t = el("div", { class: "boxtrack" });
+      const f = el("div", { class: "boxfill" + (i === 6 ? " m" : i === 0 ? " ng" : "") });
+      f.style.width = `${(vals[i] / bmax) * 100}%`;
+      t.append(f);
+      r.append(el("span", {}, l), t, el("span", { class: "boxnum" }, String(vals[i])));
+      bx.append(r);
+    });
+    c.append(bx);
+    root.append(c);
+  }
+  show("progress");
+}
+
 // ---------- イベント ----------
 $("signInBtn").addEventListener("click", async () => {
   try {
@@ -368,6 +497,8 @@ $("quitBtn").addEventListener("click", () => { state.session = null; renderHome(
 $("homeBtn").addEventListener("click", renderHome);
 $("weakBtn").addEventListener("click", renderWeak);
 $("weakBackBtn").addEventListener("click", renderHome);
+$("progressBtn").addEventListener("click", renderProgress);
+$("progressBackBtn").addEventListener("click", renderHome);
 $("speakBtn").addEventListener("click", () => {
   const w = state.session?.current?.q.speak;
   if (!w) return;
@@ -397,7 +528,7 @@ onAuthStateChanged(auth, async (user) => {
   $("userBox").hidden = false;
   show("loading");
   try {
-    await Promise.all([loadGrade("pre2plus"), loadGrade("grade2"), loadProgress()]);
+    await Promise.all([loadGrade("pre2plus"), loadGrade("grade2"), loadProgress(), loadDaily()]);
     renderHome();
   } catch (e) {
     console.error(e);
