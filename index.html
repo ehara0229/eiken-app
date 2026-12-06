@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>英検トレーニング</title>
+<meta name="theme-color" content="#1f4e79">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <h1>英検トレーニング</h1>
+  <div id="userBox" class="userbox" hidden>
+    <span id="userName"></span>
+    <button id="signOutBtn" class="link">ログアウト</button>
+  </div>
+</header>
+
+<main>
+  <!-- 読み込み中 -->
+  <section id="view-loading" class="view">
+    <p class="center muted">読み込み中…</p>
+  </section>
+
+  <!-- ログイン -->
+  <section id="view-login" class="view" hidden>
+    <div class="card center">
+      <p>準2級プラス・2級の単語と問題を練習できます。<br>間違えた問題は、日をおいてくり返し出題されます。</p>
+      <button id="signInBtn" class="primary big">Googleでログイン</button>
+      <p class="muted small">ログインすると、どの端末からでも同じ記録で続けられます。</p>
+    </div>
+  </section>
+
+  <!-- ホーム -->
+  <section id="view-home" class="view" hidden>
+    <div class="tabs" id="gradeTabs">
+      <button data-grade="pre2plus">準2級プラス</button>
+      <button data-grade="grade2">2級</button>
+    </div>
+
+    <div class="stats" id="stats"></div>
+
+    <div class="card">
+      <p class="label">練習する内容</p>
+      <div class="seg" id="modeSeg">
+        <button data-mode="word">単語</button>
+        <button data-mode="quiz">問題</button>
+        <button data-mode="mix">ミックス</button>
+      </div>
+      <p id="todayInfo" class="muted small"></p>
+      <button id="startBtn" class="primary big">はじめる</button>
+      <button id="aheadBtn" class="secondary" hidden>次の復習を前倒しで練習</button>
+    </div>
+
+    <button id="weakBtn" class="secondary full">苦手な問題を見る</button>
+  </section>
+
+  <!-- 出題 -->
+  <section id="view-quiz" class="view" hidden>
+    <div class="quizhead">
+      <button id="quitBtn" class="link">やめる</button>
+      <div class="progress"><div id="progressBar"></div></div>
+      <span id="progressText" class="small muted"></span>
+    </div>
+    <div class="card">
+      <p id="qKind" class="label"></p>
+      <p id="qText" class="question"></p>
+      <button id="speakBtn" class="link small" hidden>🔊 発音を聞く</button>
+      <div id="choices" class="choices"></div>
+      <div id="feedback" class="feedback" hidden></div>
+      <button id="nextBtn" class="primary big" hidden>次へ</button>
+    </div>
+  </section>
+
+  <!-- 結果 -->
+  <section id="view-result" class="view" hidden>
+    <div class="card center">
+      <h2>おつかれさまでした</h2>
+      <p id="resultText" class="resulttext"></p>
+      <div id="resultWrong"></div>
+      <button id="homeBtn" class="primary big">ホームへ</button>
+    </div>
+  </section>
+
+  <!-- 苦手 -->
+  <section id="view-weak" class="view" hidden>
+    <button id="weakBackBtn" class="link">← ホームへ</button>
+    <h2 id="weakTitle">苦手な問題</h2>
+    <p class="muted small">間違えた回数が多い順です。</p>
+    <ol id="weakList" class="weaklist"></ol>
+  </section>
+</main>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
