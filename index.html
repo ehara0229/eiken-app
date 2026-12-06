@@ -52,6 +52,7 @@
       <button id="aheadBtn" class="secondary" hidden>次の復習を前倒しで練習</button>
     </div>
 
+    <button id="progressBtn" class="secondary full">進捗を見る</button>
     <button id="weakBtn" class="secondary full">苦手な問題を見る</button>
   </section>
 
@@ -88,6 +89,13 @@
     <h2 id="weakTitle">苦手な問題</h2>
     <p class="muted small">間違えた回数が多い順です。</p>
     <ol id="weakList" class="weaklist"></ol>
+  </section>
+  <!-- 進捗 -->
+  <section id="view-progress" class="view" hidden>
+    <button id="progressBackBtn" class="link">← ホームへ</button>
+    <h2>進捗</h2>
+    <div class="legend small"><span class="dot m"></span>習得済み<span class="dot l"></span>学習中<span class="dot f"></span>未学習</div>
+    <div id="progressBody"></div>
   </section>
 </main>
 
