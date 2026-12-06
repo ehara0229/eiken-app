@@ -16,8 +16,14 @@ const auth = getAuth(fbApp);
 const db = getFirestore(fbApp);
 
 const GRADES = {
-  pre2plus: { label: "準2級プラス", file: "data/pre2plus.json" },
-  grade2: { label: "2級", file: "data/grade2.json" },
+  pre2plus: {
+    label: "準2級プラス",
+    files: ["pre2plus", "pre2plus_words1", "pre2plus_words2", "pre2plus_words3", "pre2plus_words4", "pre2plus_idioms", "pre2plus_quiz2"],
+  },
+  grade2: {
+    label: "2級",
+    files: ["grade2", "grade2_words1", "grade2_words2", "grade2_words3", "grade2_words4", "grade2_words5", "grade2_words6", "grade2_idioms", "grade2_quiz2"],
+  },
 };
 const INTERVALS = [0, 1, 3, 7, 14, 30]; // 箱ごとの間隔（日）
 const MAX_BOX = 5;
@@ -74,13 +80,24 @@ function overlaps(a, b) {
 // ---------- データ読み込み ----------
 async function loadGrade(grade) {
   if (state.items[grade]) return state.items[grade];
-  const res = await fetch(GRADES[grade].file, { cache: "no-cache" });
-  const data = await res.json();
+  const files = await Promise.all(GRADES[grade].files.map((f) =>
+    fetch(`data/${f}.json`, { cache: "no-cache" }).then((r) => (r.ok ? r.json() : {}))));
   const items = [];
-  for (const [word, meaning] of data.words) {
-    items.push({ id: `${grade}_w_${word.replace(/\s+/g, "_")}`, type: "word", word, meaning });
+  const seen = new Set();
+  const add = (it) => { if (!seen.has(it.id)) { seen.add(it.id); items.push(it); } };
+  const key = (s) => s.replace(/[^A-Za-z0-9]+/g, "_");
+  for (const data of files) {
+    for (const [word, meaning] of data.words || []) {
+      add({ id: `${grade}_w_${key(word)}`, type: "word", word, meaning });
+    }
+    for (const [word, meaning] of data.idioms || []) {
+      add({ id: `${grade}_i_${key(word)}`, type: "idiom", word, meaning });
+    }
+    for (const q of data.quizzes || []) add({ ...q, type: "quiz" });
+    (data.quizzesCompact || []).forEach(([question, choices, explanation], i) => {
+      add({ id: `${data.quizPrefix}${String(i + 1).padStart(3, "0")}`, type: "quiz", question, choices, answer: 0, explanation });
+    });
   }
-  for (const q of data.quizzes) items.push({ ...q, type: "quiz" });
   state.items[grade] = items;
   return items;
 }
@@ -206,12 +223,12 @@ function makeQuestion(item) {
   }
   // 単語：英→日 か 日→英 をランダムに
   const others = shuffle((state.items[state.grade] || []).filter(
-    (o) => o.type === "word" && o.id !== item.id && !overlaps(o.meaning, item.meaning)
+    (o) => o.type === item.type && o.id !== item.id && !overlaps(o.meaning, item.meaning)
   )).slice(0, 3);
   const enToJa = Math.random() < 0.6;
   const opts = shuffle([item, ...others]);
   return {
-    kind: enToJa ? "単語：意味を選ぶ" : "単語：英語を選ぶ",
+    kind: (item.type === "idiom" ? "熟語" : "単語") + (enToJa ? "：意味を選ぶ" : "：英語を選ぶ"),
     text: enToJa ? item.word : item.meaning,
     isWord: enToJa,
     choices: opts.map((o) => (enToJa ? o.meaning : o.word)),
@@ -322,7 +339,7 @@ function finish() {
 }
 
 function describe(it) {
-  if (it.type === "word") return `${it.word}：${it.meaning}`;
+  if (it.type !== "quiz") return `${it.word}：${it.meaning}`;
   return `${it.question.replace("(   )", `( ${it.choices[it.answer]} )`)}`;
 }
 
@@ -425,7 +442,7 @@ function renderProgress() {
     const c = el("div", { class: "card" });
     c.append(el("h3", {}, GRADES[g].label));
     c.append(el("p", { class: "bigpct" }, `習得率 ${pct(all.mastered, all.total)}%`));
-    for (const [label, type] of [["単語", "word"], ["問題", "quiz"]]) {
+    for (const [label, type] of [["単語", "word"], ["熟語", "idiom"], ["問題", "quiz"]]) {
       const s = countFor(items.filter((i) => i.type === type));
       const row = el("div", { class: "prow" });
       row.append(el("div", { class: "prowhead" }, `${label}（全${s.total}）　習得 ${s.mastered} ／ 学習中 ${s.learning} ／ 未学習 ${s.fresh}`));
