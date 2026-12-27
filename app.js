@@ -254,9 +254,79 @@ function makeQuestion(item) {
   };
 }
 
+// ---------- 発音（ブラウザの読み上げ機能） ----------
+// 自然に聞こえる声を優先する（端末にあるものだけ使う）
+const GOOD_VOICES = {
+  "fr-FR": ["Thomas", "Audrey", "Aurélie", "Google français", "Microsoft Denise", "Microsoft Hortense"],
+  "en-US": ["Samantha", "Google US English", "Microsoft Aria", "Microsoft Zira"],
+};
+const voiceLang = (v) => v.lang.replace("_", "-").toLowerCase();
+function pickVoice(voices, lang) {
+  const exact = voices.filter((v) => voiceLang(v) === lang.toLowerCase());
+  for (const name of GOOD_VOICES[lang] || []) {
+    const v = exact.find((x) => x.name.startsWith(name));
+    if (v) return v;
+  }
+  const near = voices.filter((v) => voiceLang(v).split("-")[0] === lang.split("-")[0]);
+  return exact.find((v) => v.default) || exact[0] || near[0] || null;
+}
+if ("speechSynthesis" in window) speechSynthesis.getVoices(); // 声の一覧を先に読み込ませる
+
+let utterance = null; // 再生中に破棄されて音が途切れるのを防ぐため、参照を残す
+let speakTimer = 0;
+function speakMsg(text) {
+  $("speakMsg").textContent = text;
+  $("speakMsg").hidden = !text;
+}
+function speak(text, lang) {
+  const synth = window.speechSynthesis;
+  clearTimeout(speakTimer);
+  speakMsg("");
+  const voices = synth.getVoices();
+  const voice = pickVoice(voices, lang);
+  const langName = lang.startsWith("fr") ? "フランス語" : "英語";
+  if (voices.length && !voice) {
+    speakMsg(`この端末には${langName}の音声が入っていません。端末の設定で${langName}の音声を追加してください。`);
+    return;
+  }
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = voice ? voice.lang.replace("_", "-") : lang;
+  if (voice) u.voice = voice;
+  const failed = () => {
+    if (utterance === u) speakMsg("発音を再生できませんでした。もう一度押すか、別のブラウザでお試しください。");
+  };
+  u.onstart = () => { clearTimeout(speakTimer); if (utterance === u) speakMsg(""); };
+  u.onerror = (e) => {
+    if (e.error === "canceled" || e.error === "interrupted") return;
+    clearTimeout(speakTimer);
+    console.error("発音の再生に失敗しました", e.error);
+    failed();
+  };
+  utterance = u;
+  const play = () => {
+    synth.resume();
+    synth.speak(u);
+    speakTimer = setTimeout(failed, 4000);
+  };
+  // 停止の直後に再生すると音が出ないブラウザがあるので、再生中だったときだけ少し待つ
+  if (synth.speaking || synth.pending) {
+    synth.cancel();
+    speakTimer = setTimeout(play, 120);
+  } else {
+    play();
+  }
+}
+function stopSpeak() {
+  clearTimeout(speakTimer);
+  utterance = null;
+  speakMsg("");
+  if ("speechSynthesis" in window && (speechSynthesis.speaking || speechSynthesis.pending)) speechSynthesis.cancel();
+}
+
 const canSpeak = (q) => !!q.speak && "speechSynthesis" in window;
 
 function renderQuestion() {
+  stopSpeak();
   const s = state.session;
   const item = s.queue[s.index];
   const q = makeQuestion(item);
@@ -341,6 +411,7 @@ function next() {
 }
 
 function finish() {
+  stopSpeak();
   const s = state.session;
   $("resultText").textContent = `${s.firstTotal}問中 ${s.correct}問 正解`;
   const box = $("resultWrong");
@@ -530,7 +601,7 @@ $("aheadBtn").addEventListener("click", () => {
   if (state.session.queue.length) renderQuestion();
 });
 $("nextBtn").addEventListener("click", next);
-$("quitBtn").addEventListener("click", () => { state.session = null; renderHome(); });
+$("quitBtn").addEventListener("click", () => { stopSpeak(); state.session = null; renderHome(); });
 $("homeBtn").addEventListener("click", renderHome);
 $("weakBtn").addEventListener("click", renderWeak);
 $("weakBackBtn").addEventListener("click", renderHome);
@@ -539,10 +610,7 @@ $("progressBackBtn").addEventListener("click", renderHome);
 $("speakBtn").addEventListener("click", () => {
   const w = state.session?.current?.q.speak;
   if (!w) return;
-  const u = new SpeechSynthesisUtterance(w);
-  u.lang = GRADES[state.grade].lang || "en-US";
-  speechSynthesis.cancel();
-  speechSynthesis.speak(u);
+  speak(w, GRADES[state.grade].lang || "en-US");
 });
 document.addEventListener("keydown", (e) => {
   if ($("view-quiz").hidden) return;
