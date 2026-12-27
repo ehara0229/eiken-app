@@ -26,7 +26,7 @@ const GRADES = {
   },
   french: {
     label: "フランス語",
-    files: ["french_words", "french_words2", "french_phrases", "french_quiz"],
+    files: ["french_words", "french_words2", "french_phrases", "french_phrases2", "french_quiz", "french_quiz2"],
     lang: "fr-FR",
     langName: "フランス語",
     idiomLabel: "フレーズ",
