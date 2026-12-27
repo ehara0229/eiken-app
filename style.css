@@ -52,7 +52,7 @@ button { font: inherit; cursor: pointer; }
 
 .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
 .tabs button {
-  flex: 1; padding: 12px; border-radius: 10px; border: 1px solid var(--line);
+  flex: 1 1 auto; padding: 12px 4px; border-radius: 10px; border: 1px solid var(--line); white-space: nowrap;
   background: #fff; font-weight: 600;
 }
 .tabs button.active { background: var(--navy); color: #fff; border-color: var(--navy); }
@@ -73,6 +73,7 @@ button { font: inherit; cursor: pointer; }
 #progressBar { height: 100%; width: 0; background: var(--navy); transition: width .2s; }
 .question { font-size: 20px; margin: 4px 0 12px; word-break: break-word; }
 .question.word { font-size: 30px; font-weight: 700; text-align: center; }
+.question.phrase { font-size: 24px; }
 .choices { display: grid; gap: 8px; margin-top: 8px; }
 .choices button {
   text-align: left; padding: 12px 14px; border-radius: 10px;

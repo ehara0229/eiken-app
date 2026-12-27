@@ -1,4 +1,4 @@
-// 英検トレーニング（準2級プラス・2級）
+// 英検トレーニング（準2級プラス・2級）＋ フランス語（日常会話）
 // - Googleログイン（Firebase Authentication）
 // - 学習記録は Firestore の users/{uid}/progress/{問題ID} に保存
 // - ライトナー方式：間違えたら箱0（翌日もう一度）、正解で 1→3→7→14→30日と間隔をあける。箱5で正解したら習得済み
@@ -24,7 +24,16 @@ const GRADES = {
     label: "2級",
     files: ["grade2", "grade2_words1", "grade2_words2", "grade2_words3", "grade2_words4", "grade2_words5", "grade2_words6", "grade2_idioms", "grade2_quiz2"],
   },
+  french: {
+    label: "フランス語",
+    files: ["french_words", "french_phrases", "french_quiz"],
+    lang: "fr-FR",
+    langName: "フランス語",
+    idiomLabel: "フレーズ",
+    unicodeIds: true, // é や ù を区別して ID を作る（ou と où など）
+  },
 };
+const idiomLabel = (grade) => GRADES[grade].idiomLabel || "熟語";
 const INTERVALS = [0, 1, 3, 7, 14, 30]; // 箱ごとの間隔（日）
 const MAX_BOX = 5;
 const SESSION_SIZE = 20;
@@ -85,13 +94,14 @@ async function loadGrade(grade) {
   const items = [];
   const seen = new Set();
   const add = (it) => { if (!seen.has(it.id)) { seen.add(it.id); items.push(it); } };
-  const key = (s) => s.replace(/[^A-Za-z0-9]+/g, "_");
+  const nonWord = GRADES[grade].unicodeIds ? /[^\p{L}\p{N}]+/gu : /[^A-Za-z0-9]+/g;
+  const key = (s) => s.normalize("NFC").replace(nonWord, "_");
   for (const data of files) {
-    for (const [word, meaning] of data.words || []) {
-      add({ id: `${grade}_w_${key(word)}`, type: "word", word, meaning });
+    for (const [word, meaning, note] of data.words || []) {
+      add({ id: `${grade}_w_${key(word)}`, type: "word", word, meaning, note });
     }
-    for (const [word, meaning] of data.idioms || []) {
-      add({ id: `${grade}_i_${key(word)}`, type: "idiom", word, meaning });
+    for (const [word, meaning, note] of data.idioms || []) {
+      add({ id: `${grade}_i_${key(word)}`, type: "idiom", word, meaning, note });
     }
     for (const q of data.quizzes || []) add({ ...q, type: "quiz" });
     (data.quizzesCompact || []).forEach(([question, choices, explanation], i) => {
@@ -157,6 +167,7 @@ function stats(grade, mode) {
 function renderHome() {
   for (const b of $("gradeTabs").children) b.classList.toggle("active", b.dataset.grade === state.grade);
   for (const b of $("modeSeg").children) b.classList.toggle("active", b.dataset.mode === state.mode);
+  $("modeSeg").querySelector('[data-mode="idiom"]').textContent = idiomLabel(state.grade);
 
   const s = stats(state.grade, state.mode);
   const box = $("stats");
@@ -221,22 +232,29 @@ function makeQuestion(item) {
       speak: null,
     };
   }
-  // 単語：英→日 か 日→英 をランダムに
-  const others = shuffle((state.items[state.grade] || []).filter(
-    (o) => o.type === item.type && o.id !== item.id && !overlaps(o.meaning, item.meaning)
-  )).slice(0, 3);
+  // 単語：外国語→日本語 か 日本語→外国語 をランダムに
+  // 不正解の選択肢は、正解とも、選択肢どうしでも意味が重ならないものを選ぶ
+  const others = [];
+  for (const o of shuffle((state.items[state.grade] || []).filter((x) => x.type === item.type && x.id !== item.id))) {
+    if ([item, ...others].some((c) => overlaps(o.meaning, c.meaning))) continue;
+    others.push(o);
+    if (others.length === 3) break;
+  }
   const enToJa = Math.random() < 0.6;
   const opts = shuffle([item, ...others]);
   return {
-    kind: (item.type === "idiom" ? "熟語" : "単語") + (enToJa ? "：意味を選ぶ" : "：英語を選ぶ"),
+    kind: (item.type === "idiom" ? idiomLabel(state.grade) : "単語") + (enToJa ? "：意味を選ぶ" : `：${GRADES[state.grade].langName || "英語"}を選ぶ`),
     text: enToJa ? item.word : item.meaning,
     isWord: enToJa,
+    isPhrase: item.type === "idiom" && !!GRADES[state.grade].idiomLabel,
     choices: opts.map((o) => (enToJa ? o.meaning : o.word)),
     answer: opts.indexOf(item),
-    explanation: `${item.word}：${item.meaning}`,
+    explanation: `${item.word}：${item.meaning}${item.note ? `【${item.note}】` : ""}`,
     speak: item.word,
   };
 }
+
+const canSpeak = (q) => !!q.speak && "speechSynthesis" in window;
 
 function renderQuestion() {
   const s = state.session;
@@ -249,8 +267,9 @@ function renderQuestion() {
   $("progressText").textContent = `${s.index + 1} / ${s.queue.length}`;
   $("qKind").textContent = q.kind;
   $("qText").textContent = q.text;
-  $("qText").className = "question" + (q.isWord ? " word" : "");
-  $("speakBtn").hidden = !(q.speak && "speechSynthesis" in window);
+  $("qText").className = "question" + (q.isWord ? " word" : "") + (q.isWord && q.isPhrase ? " phrase" : "");
+  // 外国語を選ぶ問題では、発音が答えのヒントになるので、答えたあとに出す
+  $("speakBtn").hidden = !(q.isWord && canSpeak(q));
   $("feedback").hidden = true;
   $("nextBtn").hidden = true;
 
@@ -279,6 +298,7 @@ async function answer(i) {
   fb.replaceChildren(el("strong", {}, ok ? "正解！" : `不正解… 正解は ${q.answer + 1}`), el("span", {}, q.explanation || ""));
   fb.className = "feedback " + (ok ? "ok" : "ng");
   fb.hidden = false;
+  $("speakBtn").hidden = !canSpeak(q);
   $("nextBtn").hidden = false;
 
   // ライトナー方式で記録を更新（同じ回の再出題では記録を変えない）
@@ -442,7 +462,7 @@ function renderProgress() {
     const c = el("div", { class: "card" });
     c.append(el("h3", {}, GRADES[g].label));
     c.append(el("p", { class: "bigpct" }, `習得率 ${pct(all.mastered, all.total)}%`));
-    for (const [label, type] of [["単語", "word"], ["熟語", "idiom"], ["問題", "quiz"]]) {
+    for (const [label, type] of [["単語", "word"], [idiomLabel(g), "idiom"], ["問題", "quiz"]]) {
       const s = countFor(items.filter((i) => i.type === type));
       const row = el("div", { class: "prow" });
       row.append(el("div", { class: "prowhead" }, `${label}（全${s.total}）　習得 ${s.mastered} ／ 学習中 ${s.learning} ／ 未学習 ${s.fresh}`));
@@ -520,7 +540,7 @@ $("speakBtn").addEventListener("click", () => {
   const w = state.session?.current?.q.speak;
   if (!w) return;
   const u = new SpeechSynthesisUtterance(w);
-  u.lang = "en-US";
+  u.lang = GRADES[state.grade].lang || "en-US";
   speechSynthesis.cancel();
   speechSynthesis.speak(u);
 });
@@ -545,7 +565,7 @@ onAuthStateChanged(auth, async (user) => {
   $("userBox").hidden = false;
   show("loading");
   try {
-    await Promise.all([loadGrade("pre2plus"), loadGrade("grade2"), loadProgress(), loadDaily()]);
+    await Promise.all([...Object.keys(GRADES).map(loadGrade), loadProgress(), loadDaily()]);
     renderHome();
   } catch (e) {
     console.error(e);
