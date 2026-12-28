@@ -18,11 +18,13 @@ const db = getFirestore(fbApp);
 const GRADES = {
   pre2plus: {
     label: "準2級プラス",
-    files: ["pre2plus", "pre2plus_words1", "pre2plus_words2", "pre2plus_words3", "pre2plus_words4", "pre2plus_idioms", "pre2plus_quiz2"],
+    files: ["pre2plus", "pre2plus_words1", "pre2plus_words2", "pre2plus_words3", "pre2plus_words4", "pre2plus_idioms", "pre2plus_quiz2", "pre2plus_quiz3", "pre2plus_reading"],
+    exam: true, // 大問1〜3に分けて出題する
   },
   grade2: {
     label: "2級",
-    files: ["grade2", "grade2_words1", "grade2_words2", "grade2_words3", "grade2_words4", "grade2_words5", "grade2_words6", "grade2_idioms", "grade2_quiz2"],
+    files: ["grade2", "grade2_words1", "grade2_words2", "grade2_words3", "grade2_words4", "grade2_words5", "grade2_words6", "grade2_idioms", "grade2_quiz2", "grade2_quiz3", "grade2_reading"],
+    exam: true,
   },
   french: {
     label: "フランス語",
@@ -34,10 +36,14 @@ const GRADES = {
   },
 };
 const idiomLabel = (grade) => GRADES[grade].idiomLabel || "熟語";
+const quizLabel = (grade) => (GRADES[grade].exam ? "大問1" : "問題");
+// 長文問題（大問2：空所補充、大問3：内容一致）。1つの長文に複数の設問があり、まとめて順番に出す
+const isPassage = (type) => type === "cloze" || type === "reading";
 const INTERVALS = [0, 1, 3, 7, 14, 30]; // 箱ごとの間隔（日）
 const MAX_BOX = 5;
 const SESSION_SIZE = 20;
 const NEW_PER_SESSION = 10;
+const NEW_PASSAGES = 2; // 長文は1回に新しいものを2つまで
 
 const state = {
   user: null,
@@ -107,6 +113,14 @@ async function loadGrade(grade) {
     (data.quizzesCompact || []).forEach(([question, choices, explanation], i) => {
       add({ id: `${data.quizPrefix}${String(i + 1).padStart(3, "0")}`, type: "quiz", question, choices, answer: 0, explanation });
     });
+    for (const passage of data.passages || []) {
+      passage.questions.forEach(([question, choices, explanation], i) => {
+        add({
+          id: `${passage.id}_${i + 1}`, type: passage.part === 2 ? "cloze" : "reading",
+          passage, no: i + 1, question, choices, answer: 0, explanation,
+        });
+      });
+    }
   }
   state.items[grade] = items;
   return items;
@@ -147,7 +161,7 @@ function logDaily(ok) {
 // ---------- 集計 ----------
 function poolFor(grade, mode) {
   const items = state.items[grade] || [];
-  if (mode === "mix") return items;
+  if (mode === "mix") return items.filter((i) => !isPassage(i.type)); // 長文は時間がかかるので、ミックスには入れない
   return items.filter((i) => i.type === mode);
 }
 function stats(grade, mode) {
@@ -165,9 +179,18 @@ function stats(grade, mode) {
 
 // ---------- ホーム ----------
 function renderHome() {
+  if (isPassage(state.mode) && !GRADES[state.grade].exam) state.mode = "quiz";
   for (const b of $("gradeTabs").children) b.classList.toggle("active", b.dataset.grade === state.grade);
   for (const b of $("modeSeg").children) b.classList.toggle("active", b.dataset.mode === state.mode);
   $("modeSeg").querySelector('[data-mode="idiom"]').textContent = idiomLabel(state.grade);
+  $("modeSeg").querySelector('[data-mode="quiz"]').textContent = quizLabel(state.grade);
+  for (const b of $("modeSeg").children) b.hidden = isPassage(b.dataset.mode) && !GRADES[state.grade].exam;
+  $("modeSeg").classList.toggle("exam", !!GRADES[state.grade].exam);
+  $("modeNote").textContent = {
+    quiz: "短文の語句空所補充", cloze: "長文の語句空所補充", reading: "長文の内容一致選択（Eメール・説明文）",
+    mix: "単語・熟語・大問1から出題します",
+  }[state.mode] || "";
+  $("modeNote").hidden = !GRADES[state.grade].exam || !$("modeNote").textContent;
 
   const s = stats(state.grade, state.mode);
   const box = $("stats");
@@ -181,10 +204,16 @@ function renderHome() {
     box.append(d);
   }
 
-  const newCount = Math.min(s.fresh, NEW_PER_SESSION, Math.max(0, SESSION_SIZE - s.due));
-  const total = Math.min(s.due, SESSION_SIZE) + newCount;
+  let dueCount = Math.min(s.due, SESSION_SIZE);
+  let newCount = Math.min(s.fresh, NEW_PER_SESSION, SESSION_SIZE - dueCount);
+  if (isPassage(state.mode)) {
+    const plan = planPassages(poolFor(state.grade, state.mode));
+    dueCount = plan.due.length;
+    newCount = plan.fresh.length;
+  }
+  const total = dueCount + newCount;
   if (total > 0) {
-    $("todayInfo").textContent = `今回の出題：復習 ${Math.min(s.due, SESSION_SIZE)}問 ＋ 新しい問題 ${newCount}問`;
+    $("todayInfo").textContent = `今回の出題：復習 ${dueCount}問 ＋ 新しい問題 ${newCount}問`;
     $("startBtn").disabled = false;
     $("aheadBtn").hidden = true;
   } else {
@@ -198,6 +227,31 @@ function renderHome() {
 }
 
 // ---------- 出題 ----------
+// 長文は、同じ長文の設問を途中で切らずに出す（復習を優先し、残りの枠に新しい長文を入れる）
+function planPassages(pool) {
+  const today = dateStr();
+  const groupsOf = (items) => {
+    const m = new Map();
+    for (const i of items) m.set(i.passage.id, [...(m.get(i.passage.id) || []), i]);
+    return [...m.values()];
+  };
+  const take = (groups, room, max = Infinity) => {
+    const out = [];
+    for (const g of groups.slice(0, max)) {
+      if (out.length + g.length > room) break;
+      out.push(...g);
+    }
+    return out;
+  };
+  const oldest = (g) => g.map((i) => state.progress[i.id].nextDue).sort()[0];
+  const due = take(groupsOf(pool.filter((i) => {
+    const p = state.progress[i.id];
+    return p && !p.mastered && p.nextDue <= today;
+  })).sort((a, b) => oldest(a).localeCompare(oldest(b))), SESSION_SIZE);
+  const fresh = take(groupsOf(pool.filter((i) => !state.progress[i.id])), SESSION_SIZE - due.length, NEW_PASSAGES);
+  return { due, fresh };
+}
+
 function buildSession(ahead = false) {
   const today = dateStr();
   const pool = poolFor(state.grade, state.mode);
@@ -207,6 +261,10 @@ function buildSession(ahead = false) {
       .filter((i) => state.progress[i.id] && !state.progress[i.id].mastered)
       .sort((a, b) => state.progress[a.id].nextDue.localeCompare(state.progress[b.id].nextDue))
       .slice(0, SESSION_SIZE);
+    if (isPassage(state.mode)) queue = pool.filter((i) => queue.includes(i)); // 長文ごと・設問順に並べ直す
+  } else if (isPassage(state.mode)) {
+    const { due, fresh } = planPassages(pool);
+    queue = pool.filter((i) => due.includes(i) || fresh.includes(i));
   } else {
     const due = shuffle(pool.filter((i) => {
       const p = state.progress[i.id];
@@ -220,11 +278,12 @@ function buildSession(ahead = false) {
 }
 
 function makeQuestion(item) {
-  if (item.type === "quiz") {
+  if (item.type === "quiz" || isPassage(item.type)) {
     const order = shuffle(item.choices.map((c, i) => i));
     return {
-      kind: "問題（空所に入る語句）",
-      text: item.question,
+      kind: { cloze: "大問2（長文の空所に入る語句）", reading: "大問3（長文の内容に合うもの）" }[item.type]
+        || (GRADES[state.grade].exam ? "大問1（空所に入る語句）" : "問題（空所に入る語句）"),
+      text: item.type === "cloze" ? `( ${item.no} ) に入る語句は？` : item.question,
       isWord: false,
       choices: order.map((i) => item.choices[i]),
       answer: order.indexOf(item.answer),
@@ -325,12 +384,37 @@ function stopSpeak() {
 
 const canSpeak = (q) => !!q.speak && "speechSynthesis" in window;
 
+// 長文を表示する。空所は番号で示し、今回もう解いた空所には正解を入れておく
+function renderPassage(item) {
+  const box = $("passage");
+  box.replaceChildren();
+  box.hidden = !item.passage;
+  if (!item.passage) return;
+  const s = state.session;
+  const { title, text, questions } = item.passage;
+  box.append(el("h3", {}, title));
+  for (const para of text.split("\n\n")) {
+    const p = el("p");
+    for (const part of para.split(/(\{\d\})/)) {
+      const m = part.match(/^\{(\d)\}$/);
+      if (!m) { p.append(part); continue; }
+      const no = Number(m[1]);
+      if (no === item.no) p.append(el("mark", { id: "blank" }, `( ${no} )`));
+      else if (s.answered.has(`${item.passage.id}_${no}`)) p.append(el("u", {}, questions[no - 1][1][0]));
+      else p.append(`( ${no} )`);
+    }
+    box.append(p);
+  }
+}
+
 function renderQuestion() {
   stopSpeak();
   const s = state.session;
   const item = s.queue[s.index];
   const q = makeQuestion(item);
+  const samePassage = !!item.passage && s.current?.item.passage === item.passage;
   s.current = { item, q };
+  renderPassage(item);
 
   const done = Math.min(s.index, s.queue.length);
   $("progressBar").style.width = `${(done / s.queue.length) * 100}%`;
@@ -351,6 +435,7 @@ function renderQuestion() {
     box.append(b);
   });
   show("quiz");
+  if (samePassage) $(item.type === "cloze" ? "blank" : "qText").scrollIntoView({ block: item.type === "cloze" ? "center" : "start" });
 }
 
 async function answer(i) {
@@ -368,6 +453,7 @@ async function answer(i) {
   fb.replaceChildren(el("strong", {}, ok ? "正解！" : `不正解… 正解は ${q.answer + 1}`), el("span", {}, q.explanation || ""));
   fb.className = "feedback " + (ok ? "ok" : "ng");
   fb.hidden = false;
+  if (item.type === "cloze") $("blank").textContent = item.choices[item.answer];
   $("speakBtn").hidden = !canSpeak(q);
   $("nextBtn").hidden = false;
 
@@ -430,7 +516,9 @@ function finish() {
 }
 
 function describe(it) {
-  if (it.type !== "quiz") return `${it.word}：${it.meaning}`;
+  if (it.type === "word" || it.type === "idiom") return `${it.word}：${it.meaning}`;
+  if (it.type === "cloze") return `【${it.passage.title}】( ${it.no} ) ${it.choices[it.answer]}`;
+  if (it.type === "reading") return `【${it.passage.title}】${it.question} → ${it.choices[it.answer]}`;
   return `${it.question.replace("(   )", `( ${it.choices[it.answer]} )`)}`;
 }
 
@@ -439,7 +527,7 @@ function renderWeak() {
   $("weakTitle").textContent = `苦手な問題（${GRADES[state.grade].label}）`;
   const list = $("weakList");
   list.replaceChildren();
-  const items = poolFor(state.grade, "mix")
+  const items = (state.items[state.grade] || [])
     .filter((i) => state.progress[i.id]?.wrongCount)
     .sort((a, b) => state.progress[b.id].wrongCount - state.progress[a.id].wrongCount)
     .slice(0, 50);
@@ -533,7 +621,8 @@ function renderProgress() {
     const c = el("div", { class: "card" });
     c.append(el("h3", {}, GRADES[g].label));
     c.append(el("p", { class: "bigpct" }, `習得率 ${pct(all.mastered, all.total)}%`));
-    for (const [label, type] of [["単語", "word"], [idiomLabel(g), "idiom"], ["問題", "quiz"]]) {
+    for (const [label, type] of [["単語", "word"], [idiomLabel(g), "idiom"], [quizLabel(g), "quiz"],
+      ...(GRADES[g].exam ? [["大問2", "cloze"], ["大問3", "reading"]] : [])]) {
       const s = countFor(items.filter((i) => i.type === type));
       const row = el("div", { class: "prow" });
       row.append(el("div", { class: "prowhead" }, `${label}（全${s.total}）　習得 ${s.mastered} ／ 学習中 ${s.learning} ／ 未学習 ${s.fresh}`));

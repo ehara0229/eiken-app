@@ -47,8 +47,11 @@
         <button data-mode="word">単語</button>
         <button data-mode="idiom">熟語</button>
         <button data-mode="quiz">問題</button>
+        <button data-mode="cloze">大問2</button>
+        <button data-mode="reading">大問3</button>
         <button data-mode="mix">ミックス</button>
       </div>
+      <p id="modeNote" class="muted small" hidden></p>
       <p id="todayInfo" class="muted small"></p>
       <button id="startBtn" class="primary big">はじめる</button>
       <button id="aheadBtn" class="secondary" hidden>次の復習を前倒しで練習</button>
@@ -67,6 +70,7 @@
     </div>
     <div class="card">
       <p id="qKind" class="label"></p>
+      <div id="passage" class="passage" hidden></div>
       <p id="qText" class="question"></p>
       <button id="speakBtn" class="link small" hidden>🔊 発音を聞く</button>
       <p id="speakMsg" class="muted small" role="status" hidden></p>
